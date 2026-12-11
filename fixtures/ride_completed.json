@@ -1,0 +1,8 @@
+{
+  "event_id": "evt-demo-ride-001",
+  "ride_id": "ride-demo-001",
+  "finished_at": "2026-12-10T12:00:00+03:30",
+  "fare_amount_toman": 250000,
+  "passenger_id": "passenger-demo-001",
+  "driver_id": "driver-demo-001"
+}

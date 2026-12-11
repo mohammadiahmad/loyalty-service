@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loyalty Service · Local Console</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; background: #f3f5f8; color: #17212f; }
+    body { margin: 0; padding: 32px 16px; }
+    main { max-width: 900px; margin: auto; }
+    h1 { margin: 0 0 8px; font-size: 1.8rem; }
+    .intro { color: #586579; margin: 0 0 24px; }
+    .notice { padding: 12px 14px; border-left: 4px solid #d18b16; background: #fff6df; border-radius: 6px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; }
+    section { background: white; border: 1px solid #dce2e9; border-radius: 10px; padding: 20px; box-shadow: 0 3px 12px #17212f0b; }
+    h2 { font-size: 1.15rem; margin: 0 0 16px; }
+    label { display: block; font-size: .88rem; font-weight: 600; margin: 12px 0 5px; }
+    input, select { box-sizing: border-box; width: 100%; padding: 10px; border: 1px solid #c8d0db; border-radius: 6px; font: inherit; }
+    button { margin-top: 16px; padding: 10px 14px; border: 0; border-radius: 6px; background: #155eef; color: white; font: inherit; font-weight: 650; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    pre { min-height: 48px; white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f8fa; border-radius: 6px; padding: 12px; color: #29374a; }
+    small { color: #667387; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Loyalty Service</h1>
+    <p class="intro">Local development console for sample ride events and point balances.</p>
+    <div class="notice">Development tool only. The mock event uses the submitted expiration duration. Fare is entered in Toman; fractional point results round up.</div>
+    <div class="grid">
+      <section>
+        <h2>Create a sample completed ride</h2>
+        <form id="ride-form">
+          <label for="event-id">Event ID</label>
+          <input id="event-id" required>
+          <label for="ride-id">Ride ID</label>
+          <input id="ride-id" required>
+          <label for="finished-at">Ride finish time</label>
+          <input id="finished-at" type="datetime-local" required>
+          <label for="fare">Fare (Toman)</label>
+          <input id="fare" type="number" min="1" step="1" value="250000" required>
+          <label for="passenger-id">Passenger ID</label>
+          <input id="passenger-id" value="passenger-demo-001" required>
+          <label for="driver-id">Driver ID</label>
+          <input id="driver-id" value="driver-demo-001" required>
+          <label for="expiration-days">Mock expiration duration (days)</label>
+          <input id="expiration-days" type="number" min="1" value="30" required>
+          <small>The duration is only for local simulation; it is not a configured product policy.</small><br>
+          <button type="submit">Create ride event and award points</button>
+        </form>
+        <pre id="ride-result" aria-live="polite">No event submitted yet.</pre>
+      </section>
+      <section>
+        <h2>Read available points</h2>
+        <form id="balance-form">
+          <label for="owner-type">Account type</label>
+          <select id="owner-type"><option value="passenger">Passenger</option><option value="driver">Driver</option></select>
+          <label for="owner-id">Account ID</label>
+          <input id="owner-id" value="passenger-demo-001" required>
+          <button type="submit">Read balance</button>
+        </form>
+        <pre id="balance-result" aria-live="polite">No balance requested yet.</pre>
+      </section>
+      <section>
+        <h2>Convert points to a coupon</h2>
+        <form id="conversion-form">
+          <label for="convert-owner-type">Account type</label>
+          <select id="convert-owner-type"><option value="passenger">Passenger</option><option value="driver">Driver</option></select>
+          <label for="convert-owner-id">Account ID</label>
+          <input id="convert-owner-id" value="passenger-demo-001" required>
+          <button id="load-conversion-balance" type="button">Load available points</button>
+          <p>Available points: <strong id="conversion-balance">—</strong></p>
+          <label for="points-to-convert">Points to convert</label>
+          <input id="points-to-convert" type="number" min="1" step="1" disabled required>
+          <p>Coupon value: <strong id="coupon-value-preview">0 Toman</strong> (5 Toman per point)</p>
+          <button id="convert-button" type="submit" disabled>Convert to coupon</button>
+        </form>
+        <pre id="conversion-result" aria-live="polite">Coupons are issued by this local service at 5 Toman per point.</pre>
+      </section>
+    </div>
+  </main>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const makeId = () => crypto.randomUUID();
+    let conversionIdempotencyKey = makeId();
+    const localDateTime = () => {
+      const now = new Date();
+      now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+      return now.toISOString().slice(0, 16);
+    };
+    const show = (element, value) => { element.textContent = JSON.stringify(value, null, 2); };
+
+    byId('event-id').value = makeId();
+    byId('ride-id').value = makeId();
+    byId('finished-at').value = localDateTime();
+
+    byId('ride-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = event.currentTarget.querySelector('button');
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/v1/dev/ride-completed', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            expiration_days: Number(byId('expiration-days').value),
+            event: {
+              event_id: byId('event-id').value,
+              ride_id: byId('ride-id').value,
+              finished_at: new Date(byId('finished-at').value).toISOString(),
+              fare_amount_toman: Number(byId('fare').value),
+              passenger_id: byId('passenger-id').value,
+              driver_id: byId('driver-id').value
+            }
+          })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || JSON.stringify(result));
+        show(byId('ride-result'), result);
+        byId('owner-type').value = 'passenger';
+        byId('owner-id').value = byId('passenger-id').value;
+        await readBalance();
+        byId('owner-type').value = 'driver';
+        byId('owner-id').value = byId('driver-id').value;
+        await readBalance();
+        byId('owner-type').value = 'passenger';
+        byId('owner-id').value = byId('passenger-id').value;
+        byId('event-id').value = makeId();
+        byId('ride-id').value = makeId();
+      } catch (error) {
+        show(byId('ride-result'), { error: error.message });
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    async function fetchBalance(type, id) {
+      const response = await fetch(`/api/v1/points/${encodeURIComponent(type)}/${encodeURIComponent(id)}`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || JSON.stringify(result));
+      return result;
+    }
+
+    async function readBalance() {
+      const result = await fetchBalance(byId('owner-type').value, byId('owner-id').value);
+      show(byId('balance-result'), result);
+    }
+
+    byId('balance-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try { await readBalance(); }
+      catch (error) { show(byId('balance-result'), { error: error.message }); }
+    });
+
+    byId('load-conversion-balance').addEventListener('click', async () => {
+      const type = byId('convert-owner-type').value;
+      const id = byId('convert-owner-id').value;
+      try {
+        const result = await fetchBalance(type, id);
+        byId('conversion-balance').textContent = result.available_points;
+        byId('points-to-convert').max = result.available_points;
+        byId('points-to-convert').disabled = Number(result.available_points) <= 0;
+        updateConversionPreview();
+      } catch (error) {
+        byId('conversion-balance').textContent = 'Could not load';
+        show(byId('conversion-result'), { error: error.message });
+      }
+    });
+
+    function updateConversionPreview() {
+      const points = Number(byId('points-to-convert').value || 0);
+      const max = Number(byId('points-to-convert').max || 0);
+      byId('coupon-value-preview').textContent = `${points * 5} Toman`;
+      byId('convert-button').disabled = points < 1 || points > max;
+    }
+
+    function clearConversionBalance() {
+      byId('conversion-balance').textContent = '—';
+      byId('points-to-convert').value = '';
+      byId('points-to-convert').max = '0';
+      byId('points-to-convert').disabled = true;
+      updateConversionPreview();
+    }
+
+    byId('points-to-convert').addEventListener('input', updateConversionPreview);
+    byId('convert-owner-type').addEventListener('change', clearConversionBalance);
+    byId('convert-owner-id').addEventListener('input', clearConversionBalance);
+    byId('conversion-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = byId('convert-button');
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/v1/coupons/conversions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            owner_type: byId('convert-owner-type').value,
+            owner_id: byId('convert-owner-id').value,
+            points: Number(byId('points-to-convert').value),
+            idempotency_key: conversionIdempotencyKey
+          })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || JSON.stringify(result));
+        show(byId('conversion-result'), result);
+        conversionIdempotencyKey = makeId();
+        byId('points-to-convert').value = '';
+        const updated = await fetchBalance(byId('convert-owner-type').value, byId('convert-owner-id').value);
+        byId('conversion-balance').textContent = updated.available_points;
+        byId('points-to-convert').max = updated.available_points;
+        byId('points-to-convert').disabled = Number(updated.available_points) <= 0;
+        updateConversionPreview();
+      } catch (error) {
+        show(byId('conversion-result'), { error: error.message });
+      } finally {
+        updateConversionPreview();
+      }
+    });
+  </script>
+</body>
+</html>
