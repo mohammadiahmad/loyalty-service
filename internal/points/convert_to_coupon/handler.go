@@ -50,6 +50,11 @@ type earningLot struct {
 	remaining int64
 }
 
+type consumedLot struct {
+	EarningTransactionID string `json:"earning_transaction_id"`
+	Points               int64  `json:"points"`
+}
+
 // Convert spends the requested points and issues a coupon atomically.
 // Points are consumed from the lots that expire soonest.
 func Convert(ctx context.Context, pool *pgxpool.Pool, request Request) (Coupon, bool, error) {
@@ -121,18 +126,8 @@ func Convert(ctx context.Context, pool *pgxpool.Pool, request Request) (Coupon, 
 		return Coupon{}, false, fmt.Errorf("generate coupon code: %w", err)
 	}
 
-	var transactionID pgtype.UUID
-	err = tx.QueryRow(ctx, `
-		INSERT INTO point_transactions (
-			account_id, transaction_type, points_delta, source_reference, idempotency_key
-		)
-		VALUES ($1, 'redeem', $2, $3, $4)
-		RETURNING id
-	`, accountID, -request.Points, code, request.IdempotencyKey).Scan(&transactionID)
-	if err != nil {
-		return Coupon{}, false, fmt.Errorf("record point redemption: %w", err)
-	}
 	remaining := request.Points
+	consumed := make([]consumedLot, 0, len(lots))
 	for _, lot := range lots {
 		if remaining == 0 {
 			break
@@ -141,17 +136,25 @@ func Convert(ctx context.Context, pool *pgxpool.Pool, request Request) (Coupon, 
 		if allocated > remaining {
 			allocated = remaining
 		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO point_transaction_allocations (
-				consuming_transaction_id, earning_transaction_id, points
-			)
-			VALUES ($1, $2, $3)
-		`, transactionID, lot.id, allocated); err != nil {
-			return Coupon{}, false, fmt.Errorf("allocate redeemed points: %w", err)
-		}
+		consumed = append(consumed, consumedLot{EarningTransactionID: lot.id.String(), Points: allocated})
 		remaining -= allocated
 	}
+	consumedJSON, err := json.Marshal(consumed)
+	if err != nil {
+		return Coupon{}, false, fmt.Errorf("encode consumed point lots: %w", err)
+	}
 
+	var transactionID pgtype.UUID
+	err = tx.QueryRow(ctx, `
+		INSERT INTO point_transactions (
+			account_id, transaction_type, points_delta, source_reference, idempotency_key, consumed_lots
+		)
+		VALUES ($1, 'redeem', $2, $3, $4, $5)
+		RETURNING id
+	`, accountID, -request.Points, code, request.IdempotencyKey, consumedJSON).Scan(&transactionID)
+	if err != nil {
+		return Coupon{}, false, fmt.Errorf("record point redemption: %w", err)
+	}
 	var couponID pgtype.UUID
 	err = tx.QueryRow(ctx, `
 		INSERT INTO issued_coupons (account_id, redemption_transaction_id, code, value_toman)
@@ -195,16 +198,19 @@ func findIdempotentCoupon(ctx context.Context, tx pgx.Tx, accountID pgtype.UUID,
 func loadAvailableLots(ctx context.Context, tx pgx.Tx, accountID pgtype.UUID) ([]earningLot, int64, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT earning.id,
-			(earning.points_delta - COALESCE(SUM(allocation.points), 0))::bigint AS remaining
+			(earning.points_delta - COALESCE(SUM((allocation.lot->>'points')::numeric), 0))::bigint AS remaining
 		FROM point_transactions AS earning
-		LEFT JOIN point_transaction_allocations AS allocation
-			ON allocation.earning_transaction_id = earning.id
+		LEFT JOIN point_transactions AS consuming
+			ON consuming.account_id = earning.account_id
+			AND consuming.transaction_type IN ('redeem', 'expire')
+		LEFT JOIN LATERAL jsonb_array_elements(consuming.consumed_lots) AS allocation(lot)
+			ON allocation.lot->>'earning_transaction_id' = earning.id::text
 		WHERE earning.account_id = $1
 			AND earning.transaction_type = 'earn'
 			AND earning.earned_at <= now()
 			AND earning.expires_at > now()
 		GROUP BY earning.id, earning.points_delta, earning.expires_at, earning.earned_at
-		HAVING earning.points_delta - COALESCE(SUM(allocation.points), 0) > 0
+		HAVING earning.points_delta - COALESCE(SUM((allocation.lot->>'points')::numeric), 0) > 0
 		ORDER BY earning.expires_at, earning.earned_at, earning.id
 	`, accountID)
 	if err != nil {

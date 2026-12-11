@@ -44,12 +44,14 @@ func RegisterRoutes(router fiber.Router, pool *pgxpool.Pool) {
 					(entry.transaction_type = 'earn' AND entry.earned_at <= now() AND entry.expires_at > now())
 					OR entry.transaction_type = 'adjustment'
 				)
-			LEFT JOIN (
-				SELECT earning_transaction_id, SUM(points) AS points
-				FROM point_transaction_allocations
-				GROUP BY earning_transaction_id
-			) AS allocated
-				ON allocated.earning_transaction_id = entry.id
+			LEFT JOIN LATERAL (
+				SELECT SUM((lot->>'points')::numeric) AS points
+				FROM point_transactions AS consuming
+				CROSS JOIN LATERAL jsonb_array_elements(consuming.consumed_lots) AS lot
+				WHERE consuming.account_id = entry.account_id
+					AND consuming.transaction_type IN ('redeem', 'expire')
+					AND lot->>'earning_transaction_id' = entry.id::text
+			) AS allocated ON TRUE
 			WHERE account.owner_type = $1 AND account.owner_id = $2
 		`, ownerType, ownerID).Scan(&availablePoints)
 		if err != nil {

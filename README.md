@@ -21,11 +21,11 @@ After loading the fixture above, request the spendable balance directly with:
 curl http://127.0.0.1:8080/api/v1/points/passenger/passenger-demo-001
 ```
 
-The endpoint returns the sum of unexpired earned points and adjustments, minus points allocated to redemptions or expirations. It returns zero when the account has no point entries. The local development console and mock ride creation endpoint are enabled only when the server runs with `APP_ENV=development`; the Makefile sets this automatically. The API binds to localhost and has no authentication; add the service's authentication and ownership checks before exposing it beyond local development.
+The endpoint returns the sum of unexpired earned points and adjustments, minus points consumed by redemptions or expirations. It returns zero when the account has no point entries. The local development console and mock ride creation endpoint are enabled only when the server has `APP_ENV=development`; the Makefile sets this automatically. The API binds to localhost and has no authentication; add the service's authentication and ownership checks before exposing it beyond local development.
 
 ## Convert points to a coupon
 
-The local console can convert an available point amount into a locally issued coupon at 5 Toman per point. The conversion uses earliest-expiring points first and creates the redemption, point allocations, and coupon record in one database transaction. For example, 1,000 points creates a 5,000 Toman coupon.
+The local console can convert an available point amount into a locally issued coupon at 5 Toman per point. The conversion uses earliest-expiring points first and records the consumed earning lots on the redemption entry, alongside the coupon, in one database transaction. For example, 1,000 points creates a 5,000 Toman coupon.
 
 The API endpoint is `POST /api/v1/coupons/conversions`:
 
