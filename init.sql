@@ -50,32 +50,6 @@ CREATE INDEX IF NOT EXISTS point_transactions_unexpired_earnings_idx
     ON point_transactions (account_id, expires_at)
     WHERE transaction_type = 'earn';
 
--- Migrate historical allocations into the consuming ledger entries before
--- removing the allocation table. The JSON array contains earning_transaction_id
--- and points pairs for each consumed earning lot.
-ALTER TABLE point_transactions
-    ADD COLUMN IF NOT EXISTS consumed_lots JSONB NOT NULL DEFAULT '[]'::jsonb;
-
-DO $$
-BEGIN
-    IF to_regclass('public.point_transaction_allocations') IS NOT NULL THEN
-        UPDATE point_transactions AS consuming
-        SET consumed_lots = allocations.lots
-        FROM (
-            SELECT consuming_transaction_id,
-                jsonb_agg(jsonb_build_object(
-                    'earning_transaction_id', earning_transaction_id,
-                    'points', points
-                ) ORDER BY earning_transaction_id) AS lots
-            FROM point_transaction_allocations
-            GROUP BY consuming_transaction_id
-        ) AS allocations
-        WHERE consuming.id = allocations.consuming_transaction_id;
-
-        DROP TABLE point_transaction_allocations;
-    END IF;
-END $$;
-
 -- Coupons are issued locally for point conversions. A separate service can be
 -- integrated later if coupon ownership moves outside the loyalty service.
 CREATE TABLE IF NOT EXISTS issued_coupons (
