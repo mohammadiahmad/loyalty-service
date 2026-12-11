@@ -1,5 +1,9 @@
 # loyalty-service
 
+## Summary
+
+This Go service tracks loyalty points for ride-hailing passengers and drivers. It awards points to both participants when a completed ride is processed, using the ride's finish time to select its earning and expiration policy. The API reports spendable points and lets users convert some or all of their balance into locally issued coupons. Redemptions consume the soonest-expiring points first, with the consumed earning lots recorded on the redemption entry.
+
 ## Load a fake completed ride
 
 Start PostgreSQL, then load the sample event with Make. The fixture uses a fare of 250,000 Toman, which earns 25 points for each participant under `ceil(fare × 10% ÷ 1000)`.
